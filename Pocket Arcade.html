@@ -1,0 +1,117 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Pocket Arcade</title>
+<meta name="claude:search" content="A mobile arcade of ten quick mini-games, including tile stacking, number merging, memory cards, quizzes and reflex tapping. Players chase high scores and daily challenges, unlock characters and themes, and share scores.">
+<link href="https://fonts.googleapis.com/css2?family=Fredoka:wght@500;700&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#f2edff;--card:#fff;--ink:#23144a;--a:#7b3ff2;--b:#ffcf33;color-scheme:light}
+@media(prefers-color-scheme:dark){:root:not([data-theme=light]){--bg:#190f35;--card:#2b1d55;--ink:#f6f1ff;color-scheme:dark}}
+:root[data-theme=dark]{--bg:#190f35;--card:#2b1d55;--ink:#f6f1ff;color-scheme:dark}
+:root[data-skin=ocean]{--a:#0877b8;--b:#5ff0d0}:root[data-skin=candy]{--a:#d42a78;--b:#ffd6ec}
+*{box-sizing:border-box;margin:0;-webkit-tap-highlight-color:transparent;user-select:none}
+:root{padding:env(safe-area-inset-top) 0 env(safe-area-inset-bottom)}
+body{font:500 16px Fredoka,system-ui,sans-serif;background:var(--bg);color:var(--ink);max-width:520px;margin:auto;padding:12px}
+button,input{font:inherit;border:0;border-radius:16px;padding:12px 16px;background:var(--card);color:var(--ink);cursor:pointer;box-shadow:0 4px 0 #0003;touch-action:manipulation}
+button:active{transform:translateY(3px);box-shadow:none}
+.go{background:var(--a);color:#fff}
+h1{font-size:2.3rem;line-height:1}h2{margin:16px 0 8px}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center;justify-content:space-between}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.tile{text-align:left;min-height:108px;display:flex;flex-direction:column;justify-content:space-between}
+.tile i{font:normal 2.4rem sans-serif}
+.daily{background:var(--b);color:#23144a;width:100%;margin:14px 0;text-align:left}
+#stage{position:relative;min-height:420px;text-align:center;touch-action:none;padding-top:10px}
+.big{font-size:2.6rem;font-weight:700;margin:14px 0}
+.cells{display:grid;gap:8px;margin:12px 0}
+.cells button{aspect-ratio:1;font-size:1.8rem;padding:0}
+.opts{display:grid;gap:10px}
+canvas{width:100%;max-width:360px;border-radius:20px;background:#1d1145;touch-action:none}
+#over{position:fixed;inset:0;background:#100824dd;display:grid;place-items:center;padding:16px;z-index:5;overflow:auto}
+#over>div{background:var(--card);border-radius:28px;padding:22px;width:min(100%,380px);text-align:center;display:grid;gap:10px;animation:pop .3s}
+@keyframes pop{from{transform:scale(.7);opacity:0}}
+.bit{position:fixed;pointer-events:none;z-index:9;animation:fall 1s forwards;font-size:24px}
+@keyframes fall{to{transform:translate(var(--x),60vh) rotate(360deg);opacity:0}}
+.ad{margin-top:18px;border:2px dashed var(--a);border-radius:12px;padding:10px;text-align:center;font-size:.85rem}
+[hidden]{display:none!important}
+@media(prefers-reduced-motion:reduce){*{animation:none!important}}
+</style></head><body>
+<main id="app"></main><div id="over" hidden></div>
+<script>
+const $=s=>document.querySelector(s),R=n=>Math.random()*n|0,pick=a=>a[R(a.length)],mix=a=>[...a].sort(()=>Math.random()-.5);
+let S={coins:0,best:{},skin:'🐱',theme:'',own:['🐱'],dark:null,snd:1,mus:0,day:'',streak:0,done:'',ach:[],plays:0};
+try{Object.assign(S,JSON.parse(localStorage.arcade||'{}'))}catch(e){}
+const save=()=>{try{localStorage.arcade=JSON.stringify(S)}catch(e){}};
+let ac;function tone(f,d=.1,v=.08){try{ac=ac||new AudioContext();ac.resume();const o=ac.createOscillator(),g=ac.createGain();o.frequency.value=f;g.gain.value=v;g.gain.exponentialRampToValueAtTime(.001,ac.currentTime+d);o.connect(g).connect(ac.destination);o.start();o.stop(ac.currentTime+d)}catch(e){}}
+const sfx=f=>S.snd&&tone(f);let note=0;setInterval(()=>{if(S.mus&&!document.hidden)tone([262,330,392,523,392,330,294,349][note++%8],.3,.03)},320);
+function burst(e='✨'){for(let i=0;i<14;i++){const b=document.createElement('span');b.className='bit';b.textContent=e;b.style.left=20+R(60)+'%';b.style.top='30%';b.style.setProperty('--x',R(240)-120+'px');document.body.append(b);setTimeout(()=>b.remove(),1000)}}
+function look(){const r=document.documentElement;if(S.dark!==null)r.dataset.theme=S.dark?'dark':'light';r.dataset.skin=S.theme}
+
+/* engine: every timer runs through tick so pause really pauses */
+let G=null;
+const after=(t,fn)=>G.q.push({t,fn});
+function hud(){if(!G)return;$('#hud').textContent=`${S.skin} Score ${G.score}   Best ${S.best[G.id]||0}   ${'❤️'.repeat(Math.max(0,G.lives))}${G.left>0?'   ⏱ '+Math.ceil(G.left):''}`}
+function add(n=10){G.score+=n;sfx(520+Math.min(G.score,600));hud()}
+function hurt(){sfx(130);G.lives--;navigator.vibrate&&navigator.vibrate(60);hud();if(G.lives<=0)end();return G.lives>0}
+function timer(s,fn){G.left=s;G.out=fn}
+let last=0;function loop(t){const d=Math.min((t-last)/1000,.05);last=t;
+if(G&&!G.stop){const g=G;for(const j of [...g.q]){j.t-=d;if(j.t<=0){g.q.splice(g.q.indexOf(j),1);j.fn();if(G!==g||g.stop)break}}
+if(G===g&&!g.stop){if(g.left>0){g.left-=d;hud();if(g.left<=0)g.out()}if(G===g&&!g.stop&&g.tick)g.tick(d)}}
+requestAnimationFrame(loop)}requestAnimationFrame(loop);
+const btn=(txt,fn,cls='')=>{const b=document.createElement('button');b.textContent=txt;b.className=cls;b.onclick=()=>{if(!G||!G.stop)fn(b)};return b};
+const el=(tag,txt='',cls='')=>{const e=document.createElement(tag);e.textContent=txt;e.className=cls;return e};
+function canvas(){const c=el('canvas');c.width=360;c.height=480;G.stage.append(c);return c.getContext('2d')}
+
+function quiz(list,secs){let deck=[],n=0;const next=()=>{if(!deck.length)deck=mix(list);const [q,...a]=deck.pop(),o=el('div','','opts');
+G.stage.replaceChildren(el('h2',q),o);let done=0;const answer=ok=>{if(done++)return;G.left=0;if(ok){add();burst()}else if(!hurt())return;o.before(el('p',ok?'Nailed it!':'Answer: '+a[0]));after(1,next)};
+mix(a).forEach(x=>o.append(btn(x,()=>answer(x===a[0]))));timer(Math.max(5,secs-n++*.4),()=>answer(false))};next()}
+
+const games=[
+['Color Rush','🎨','Tap the color the word names, not its ink.',()=>{const C={Red:'#e5273f',Blue:'#1670e8',Green:'#13964a',Orange:'#e57200'},k=Object.keys(C);const next=()=>{const want=pick(k),w=el('div',want,'big'),o=el('div','','grid');w.style.color=C[pick(k)];G.stage.replaceChildren(w,o);mix(k).forEach(n=>{const b=btn('',()=>{if(n===want){add();next()}else if(hurt())next()});b.style.background=C[n];b.style.height='100px';b.ariaLabel=n;o.append(b)});timer(Math.max(1.2,4-G.score/100),()=>hurt()&&next())};next()}],
+['Brain Test','🧠','Read carefully. It’s sneakier than it looks.',()=>quiz([['Which is biggest? 🐘 🐜 Or the word “ant”?','🐘','🐜','“ant”'],['A farmer has 17 sheep. All but 9 run away. How many are left?','9','8','17'],['How many months have 28 days?','12','1','2'],['You pass the runner in 2nd place. Your place?','2nd','1st','3rd'],['What gets wetter the more it dries?','A towel','Rain','Soap'],['Take 2 apples from 3. How many do you have?','2','1','3'],['Which weighs more: 1 kg of iron or 1 kg of feathers?','Same','Iron','Feathers'],['What has keys but opens no locks?','A piano','A jail','A map'],['Tap the word that is not a color.','Banana','Lime green','Sky blue'],['A rooster lays an egg on a roof. Which way does it roll?','Roosters don’t lay eggs','Left','Right']],15)],
+['Perfect Timing','🎯','Tap when the dot is inside the gold zone.',()=>{const bar=el('div'),z=el('div'),d=el('div');bar.style.cssText='position:relative;height:46px;background:var(--card);border-radius:23px;margin:90px 0 60px';z.style.cssText='position:absolute;top:0;height:46px;background:var(--b)';d.style.cssText='position:absolute;top:5px;width:36px;height:36px;margin-left:-18px;border-radius:50%;background:var(--a)';bar.append(z,d);let p=0,t=0,c,w;const zone=()=>{w=Math.max(8,26-G.score/15);c=20+R(60);z.style.left=c-w/2+'%';z.style.width=w+'%'};const b=btn('Tap!',()=>{if(Math.abs(p-c)<=w/2){add(Math.abs(p-c)<w/6?20:10);burst('⭐');zone()}else hurt()},'go big');b.style.width='100%';G.stage.append(bar,b);zone();G.tick=dt=>{t+=dt*(1.6+G.score/120);p=50+48*Math.sin(t);d.style.left=p+'%'}}],
+['Memory Flip','🃏','Find all the pairs before time runs out.',()=>{let lv=0;const next=()=>{const n=Math.min(10,4+lv*2),f=mix('🐶🦊🐸🐼🍕🍩🚀🌈⚽🎸'.match(/./gu)).slice(0,n),g=el('div','','cells');g.style.gridTemplateColumns='repeat(4,1fr)';let open=[],found=0;mix([...f,...f]).forEach(x=>g.append(btn('❔',b=>{if(open.length>1||b.textContent!=='❔')return;b.textContent=x;open.push(b);if(open.length<2)return;if(open[0].textContent===x){open=[];add();if(++found===n){burst('🎉');lv++;after(.7,next)}}else after(.6,()=>{open.forEach(c=>c.textContent='❔');open=[]})})));G.stage.replaceChildren(g);timer(n*6-lv*2>20?n*6-lv*2:20,end)};next()}],
+['Don’t Touch the Red','🔴','Drag to grab stars. Dodge the red.',()=>{const x=canvas();let px=180,items=[],gap=0,t=0;const move=e=>{const r=x.canvas.getBoundingClientRect();px=(e.clientX-r.left)*360/r.width};x.canvas.onpointerdown=x.canvas.onpointermove=move;G.tick=dt=>{t+=dt;if((gap-=dt)<0){gap=Math.max(.22,.7-t/90);items.push({x:20+R(320),y:-20,bad:Math.random()<.65})}x.clearRect(0,0,360,480);x.font='34px sans-serif';x.textAlign='center';x.fillText(S.skin,px,445);items=items.filter(i=>{i.y+=(170+t*5)*dt;x.fillText(i.bad?'🔴':'⭐',i.x,i.y);if(Math.abs(i.x-px)<30&&Math.abs(i.y-435)<28){i.bad?hurt():add();return false}return i.y<510})}}],
+['Emoji Guess','🍿','Decode the movie or phrase.',()=>quiz([['🦁👑','The Lion King','Madagascar','Jungle Book'],['🚢🧊💔','Titanic','Frozen','Cast Away'],['🕷️🧑','Spider-Man','Ant-Man','Arachnophobia'],['🌧️🐱🐶','Raining cats and dogs','Pet shower','Storm chasers'],['🧊👊','Break the ice','Cold punch','Fist bump'],['🔍🐠','Finding Nemo','Shark Tale','Big Fish'],['🍰🚶','Piece of cake','Cake walk home','Birthday run'],['👻🚫','Ghostbusters','Casper','Coco'],['🐝🍃','Believe','Honeybee','Green buzz'],['⏰✈️','Time flies','Jet lag','Late flight']],12)],
+['Speed Challenge','⚡','Each task gives you 10 seconds.',()=>{let lv=0;const next=()=>{lv++;const g=el('div','','cells'),type=R(3),win=()=>{add();burst();next()};g.style.gridTemplateColumns='repeat(4,1fr)';let title;
+if(type===0){title='Pop every 🎈';let n=Math.min(10,3+lv/2|0),a=mix([...Array(16).keys()]);for(let i=0;i<16;i++)g.append(btn(a[i]<n?'🎈':'🌵',b=>{if(b.textContent==='🎈'){b.textContent='💥';sfx(700);if(!--n)win()}else if(b.textContent==='🌵'&&hurt())next()}))}
+else if(type===1){title='Find the odd one';const [p,q]=pick([['😀','😃'],['🌕','🌝'],['🐶','🐺'],['🍎','🍅']]),o=R(16);for(let i=0;i<16;i++)g.append(btn(i===o?q:p,()=>i===o?win():hurt()&&next()))}
+else{const a=R(10+lv*3)+2,b=R(10+lv*2)+2;title=`${a} + ${b} = ?`;mix([0,1,-1,10]).forEach(d=>g.append(btn(a+b+d,()=>d?hurt()&&next():win())))}
+G.stage.replaceChildren(el('h2',title),g);timer(10,()=>hurt()&&next())};next()}],
+['Impossible Quiz','🤪','Silly questions. Think sideways.',()=>quiz([['What is at the end of a rainbow?','The letter W','Gold','A leprechaun'],['Can a kangaroo jump higher than a house?','Yes, houses can’t jump','No','Only small ones'],['Tap the smallest.','🐘 (tiny picture of a huge thing)','A blue whale','Jupiter'],['What can you catch but not throw?','A cold','A ball','A frisbee'],['How do you spell “it”?','i-t','t-h-a-t','Carefully'],['What has a neck but no head?','A bottle','A giraffe','A ghost'],['Which button is correct?','This one','That one','The other one'],['What comes once in a minute, twice in a moment, never in a year?','The letter M','Luck','A sneeze'],['What is full of holes but holds water?','A sponge','A net','A bucket of lies']],10)],
+['Number Merge','🔢','Swipe to merge matching numbers.',()=>{let a=Array(16).fill(0),sx,sy;const g=el('div','','cells');g.style.gridTemplateColumns='repeat(4,1fr)';
+const spawn=()=>{const e=a.flatMap((v,i)=>v?[]:[i]);if(e.length)a[pick(e)]=Math.random()<.9?2:4},draw=()=>g.replaceChildren(...a.map(v=>{const c=el('button',v||'');if(v)c.style.background=`hsl(${260+Math.log2(v)*35} 70% 45%)`,c.style.color='#fff';return c}));
+const slide=(src,dir)=>{const out=[...src];let pts=0;for(let l=0;l<4;l++){const id=[0,1,2,3].map(i=>dir<2?l*4+(dir?3-i:i):(dir===3?3-i:i)*4+l),v=id.map(i=>src[i]).filter(Boolean),m=[];for(let i=0;i<v.length;i++)if(v[i]===v[i+1]){m.push(v[i]*2);pts+=v[i]*2;i++}else m.push(v[i]);id.forEach((c,i)=>out[c]=m[i]||0)}return{out,pts,moved:out.some((v,i)=>v!==src[i])}};
+const move=d=>{if(!G||G.stop||G.id!==8)return;const r=slide(a,d);if(!r.moved)return;a=r.out;spawn();draw();if(r.pts)add(r.pts);if([0,1,2,3].every(k=>!slide(a,k).moved))end()};
+g.onpointerdown=e=>{sx=e.clientX;sy=e.clientY};g.onpointerup=e=>{const x=e.clientX-sx,y=e.clientY-sy;if(Math.max(Math.abs(x),Math.abs(y))>25)move(Math.abs(x)>Math.abs(y)?(x>0?1:0):(y>0?3:2))};
+onkeydown=e=>{const d=['ArrowLeft','ArrowRight','ArrowUp','ArrowDown'].indexOf(e.key);if(d>=0){e.preventDefault();move(d)}};
+const pad=el('div','','row');['⬅️','⬆️','⬇️','➡️'].forEach((s,i)=>pad.append(btn(s,()=>move([0,2,3,1][i]))));G.stage.append(g,pad);spawn();spawn();draw()}],
+['Stack Tower','🏗️','Tap to drop. Line the blocks up.',()=>{const x=canvas();let s=[{x:90,w:180}],c={x:0,w:180},dir=1;x.canvas.onpointerdown=()=>{if(G.stop)return;const p=s[s.length-1];let l=Math.max(p.x,c.x),w=Math.min(p.x+p.w,c.x+c.w)-l;if(w<=0)return end();if(Math.abs(c.x-p.x)<6){l=p.x;w=p.w;burst('⭐');add(20)}else add();s.push({x:l,w});c={x:0,w};dir=1};G.tick=dt=>{c.x+=dir*(140+s.length*7)*dt;if(c.x+c.w>=360){c.x=360-c.w;dir=-1}if(c.x<=0){c.x=0;dir=1}x.clearRect(0,0,360,480);const top=Math.max(0,s.length-10);[...s,c].forEach((b,i)=>{x.fillStyle=`hsl(${i*24} 85% 62%)`;x.fillRect(b.x,450-(i-top)*32,b.w,30)})}}]
+];
+
+const day=(o=0)=>new Date(Date.now()+o*864e5).toDateString();
+const daily=()=>{const n=[...day()].reduce((a,c)=>a+c.charCodeAt(0),0),id=n%10;return{id,goal:[100,50,80,100,120,50,60,50,300,100][id]}};
+const goals=[['First game',()=>S.plays>0],['10 games played',()=>S.plays>=10],['Score 200 in a game',()=>Object.values(S.best).some(v=>v>=200)],['Try all 10',()=>Object.keys(S.best).length>=10],['3 day streak',()=>S.streak>=3]];
+function home(){G=null;onkeydown=null;$('#over').hidden=true;look();const a=$('#app'),d=daily();a.replaceChildren();
+const top=el('div','','row');top.append(el('h1','Pocket Arcade'),el('b',`${S.skin} 🪙 ${S.coins}`));
+const set=el('div','','row');set.style.marginTop='12px';set.append(btn('🌓 Theme',()=>{S.dark=!(S.dark??matchMedia('(prefers-color-scheme:dark)').matches);save();look()}),btn(S.snd?'🔊 Sound':'🔇 Muted',()=>{S.snd^=1;save();home()}),btn(S.mus?'🎵 Music on':'🎵 Music off',()=>{S.mus^=1;save();home()}),btn('🛍️ Shop',shop));
+const dc=btn(`${S.done===day()?'✅ Done':'🔥 Daily challenge'}: score ${d.goal} in ${games[d.id][0]} for 50 coins`,()=>play(d.id),'daily');
+const g=el('div','','grid');games.forEach((m,i)=>{const b=btn('',()=>play(i),'tile');b.append(el('i',m[1]),el('b',m[0]),el('small','Best '+(S.best[i]||0)));g.append(b)});
+a.append(top,set);if(S.day!==day())a.append(btn('🎁 Claim daily reward',()=>{S.streak=S.day===day(-1)?S.streak+1:1;S.coins+=20+Math.min(S.streak,7)*5;S.day=day();save();burst('🪙');home()},'daily'));
+a.append(dc,g,el('h2','Achievements'));goals.forEach(([n,f])=>a.append(el('p',(f()?'🏆 ':'🔒 ')+n)));a.append(el('div','Ad banner space','ad'))}
+function shop(){const a=$('#app');a.replaceChildren(btn('🏠 Home',home),el('h2',`Shop  🪙 ${S.coins}`));const g=el('div','','grid');[['🐱',0],['🐸',60],['🦊',120],['🐼',200],['🦄',350],['🐲',600],['ocean',150],['candy',250]].forEach(([k,c])=>{const th=k.length>2&&k>'a',on=S.skin===k||S.theme===k;g.append(btn(`${k}${th?' theme':''} ${on?'✓':S.own.includes(k)?'Use':'🪙'+c}`,()=>{if(!S.own.includes(k)){if(S.coins<c)return sfx(130);S.coins-=c;S.own.push(k)}if(th)S.theme=S.theme===k?'':k;else S.skin=k;save();look();shop()}))});a.append(g)}
+function play(id){$('#over').hidden=true;onkeydown=null;const a=$('#app'),bar=el('div','','row'),h=el('b'),st=el('div');h.id='hud';h.style.whiteSpace='pre-wrap';st.id='stage';
+bar.append(btn('🏠 Home',home),el('b',games[id][0]));const p=el('button','⏸ Pause');p.onclick=pause;const r=el('button','↻ Restart');r.onclick=()=>play(id);bar.append(r,p);
+a.replaceChildren(bar,el('p',games[id][2]),h,st);G={id,score:0,lives:3,left:0,q:[],stop:false,stage:st,revived:false};if([3,8,9].includes(id))G.lives=0;games[id][3]();hud()}
+function modal(...n){const o=$('#over'),d=el('div');d.append(...n);o.replaceChildren(d);o.hidden=false}
+function pause(){if(!G||G.stop)return;G.stop=true;const b=(t,f)=>{const x=el('button',t,'go');x.onclick=f;return x};modal(el('h2','Paused'),b('Resume',()=>{G.stop=false;$('#over').hidden=true}),b('Restart',()=>play(G.id)),b('Home',home))}
+document.addEventListener('visibilitychange',()=>document.hidden&&pause());
+function end(){if(!G||G.stop)return;const g=G;g.stop=true;const best=g.score>(S.best[g.id]||0);if(best)S.best[g.id]=g.score;else S.best[g.id]=S.best[g.id]||0;
+S.plays++;const earn=g.score/20|0;S.coins+=Math.max(0,earn-(g.paid||0));g.paid=earn;const d=daily();if(g.id===d.id&&g.score>=d.goal&&S.done!==day()){S.done=day();S.coins+=50}save();if(best){burst('🎉');sfx(900)}
+const text=`${S.skin} I scored ${g.score} in ${games[g.id][0]} on Pocket Arcade. Can you beat me? 🎮`;
+const b=(t,f,c='')=>{const x=el('button',t,c);x.onclick=()=>f(x);return x};
+const send=(msg,x)=>{const fb=()=>{const i=el('input');i.value=msg;i.readOnly=true;i.style.userSelect='text';x.after(i);i.select()};const copy=()=>navigator.clipboard?navigator.clipboard.writeText(msg).then(()=>x.textContent='Copied! Paste it anywhere',fb):fb();navigator.share?navigator.share({text:msg}).catch(copy):copy()};
+const list=[el('h2',best?'New high score! 🏆':pick(['Oof. So close-ish.','Your thumbs filed a complaint.','The game says thanks for the snack.','Plot twist: you lost.','Even the cat saw that coming.'])),el('div',String(g.score),'big'),b('▶ Play again',()=>play(g.id),'go'),b('📤 Share score',x=>send(text,x)),b('⚔️ Challenge a friend',x=>send(`⚔️ ${games[g.id][0]} duel! Beat my ${g.score}. Loser buys snacks. 🍟`,x)),b('🏠 Home',home)];
+if(!g.revived&&g.id<8&&g.id!==3)list.splice(3,0,b('🎬 Extra life (demo ad)',()=>{g.revived=true;g.lives=1;g.stop=false;g.q=[];$('#over').hidden=true;S.plays--;if(g.id===4){hud();return}const s=g.score;g.stage.replaceChildren();g.tick=null;g.left=0;games[g.id][3]();g.score=s;hud()}));
+modal(...list)}
+home();
+</script></body></html>
